@@ -179,7 +179,7 @@ fn pm() -> u32 {
 }
 
 /// Microseconds since `new`, from the 24-bit PM timer (it wraps every
-/// 4.7 s; `us` must be called more often than that).
+/// 4.69 s; `us` must be called more often than every 4.59 s).
 struct Clock {
     last: u32,
     acc: u64,
@@ -2425,7 +2425,7 @@ unsafe extern "C" fn _start() -> ! {
     mount_rest(proxy.clone());
     note(format_args!("vfs: / is the test's root over ext2 on partition 2, /boot the boot archive ({ARCHIVE_LEN} bytes), /ktest the test's programs"));
     let mut left = Left { files: Vec::new(), gone: Vec::new() };
-    // The PM counter wraps every ~4.69 s, so the clock is read after each
+    // A Clock must read the PM counter within 4.59 s, so it is read after each
     // row (sk19-ladder-rv2-4); a single row past that still under-counts.
     c.us();
     let trunc = truncate_row(&raw);

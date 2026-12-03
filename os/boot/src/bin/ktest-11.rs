@@ -52,7 +52,7 @@ fn pm() -> u32 {
 }
 
 /// Milliseconds since `new`, from the 24-bit PM timer (it wraps every
-/// 4.7 s; `ms` must be called more often than that).
+/// 4.69 s; `ms` must be called more often than every 4.59 s).
 struct Clock {
     last: u32,
     acc: u64,
@@ -555,7 +555,7 @@ ktest!("task.1000.switches", fn thousand_switches(t: &mut TestCtx) {
     // of this task switched too, and so did every tick of that time.
     let lo = ip + iq + 2 + live;
     let hi = ip + iq + 2 + all + (wms * SLOW_HZ / 1000 + 2) + TICK_SLACK;
-    // (The PM timer wraps in 4.7 s; Clock adds up every read, and each turn of the loop above
+    // (A Clock must be read within 4.59 s; it adds up every read, and each turn of the loop above
     // reads it. Past the cutoff `us` is at least TOKEN_MS + 1,000 ms, so it is printed as that.)
     let secs = alloc::format!("{}{}.{} s", if both { "" } else { "at least " }, us / 1_000_000, us / 100_000 % 10);
     let took = if both { alloc::format!("{us} us") } else { alloc::format!("over {} s", TOKEN_MS / 1000 + 1) };

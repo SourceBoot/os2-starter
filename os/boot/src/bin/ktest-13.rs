@@ -190,7 +190,7 @@ fn pm() -> u32 {
 }
 
 /// Microseconds since `new`, from the 24-bit PM timer (it wraps every
-/// 4.7 s; `us` must be called more often than that).
+/// 4.69 s; `us` must be called more often than every 4.59 s).
 struct Clock {
     last: u32,
     acc: u64,

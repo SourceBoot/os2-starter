@@ -312,7 +312,7 @@ fn pm() -> u32 {
 }
 
 /// Milliseconds since `new`, from the 24-bit PM timer (it wraps every
-/// 4.7 s; `ms` must be called more often than that).
+/// 4.69 s; `ms` must be called more often than every 4.59 s).
 struct Clock {
     last: u32,
     acc: u64,
@@ -365,7 +365,7 @@ fn ticks() -> u64 {
 // interrupts on for one wrap and 13 ms). The watch stops at the stamped end,
 // so it is a lower bound on the call and a host stall after the call
 // returned cannot add to it. A kernel that keeps
-// interrupts off for 4.69 s or more, so the vehicle cannot watch, and
+// interrupts off for 4.59 s or more, so the vehicle cannot watch, and
 // returns within the bound past a whole number of wraps, reads as the
 // remainder.
 

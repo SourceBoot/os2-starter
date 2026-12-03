@@ -138,7 +138,9 @@
 //!     #252, G3080): no clock the kernel writes is in it. Not closed: a
 //!     kernel that holds the interrupt back (IRQ 1 masked at the PIC until
 //!     its late look, G2570), which moves when the CPU takes it, and a wait
-//!     with no IRQ 0 delivered (interrupts off, G3082). Every
+//!     with interrupts off but let on for an instant two or more times, so
+//!     each latched IRQ 0 is counted (G3141); one with none to count is
+//!     judged on the PM timer alone (G3082, 2026-11-30, #263). Every
 //!     round's line `evtest` did not report having written, this file
 //!     prints itself, last, so the script runs out.
 //!
@@ -255,7 +257,7 @@ fn pm() -> u32 {
 }
 
 /// Microseconds since `new`, from the 24-bit PM timer (it wraps every
-/// 4.7 s; `us` must be called more often than that).
+/// 4.69 s; `us` must be called more often than every 4.59 s).
 struct Clock {
     last: u32,
     acc: u64,
@@ -375,9 +377,12 @@ extern "C" fn key_entry() {
 // them, and the PM half caps a burst caught up at once), both read at the
 // interrupt and at `poll(3000)`'s end, which `poll_entry` stamps. What it
 // does not count is time with no IRQ 0 delivered: interrupts off, or IRQ 0
-// masked at the PIC, which only the PM timer sees and the smaller of the
-// two drops (G3082, open), and a kernel that writes the borrowed table's
-// gates itself (G1325's class).
+// masked at the PIC, which only the PM timer sees. With at most 1 ms
+// counted and a PM span over `WAKE_MAX_MS` the PM timer is judged alone
+// (`judged_key_wake`, G3082's closer); a wait that lets interrupts on for
+// an instant now and then is counted a latched tick each time and still
+// drops to the smaller (G3141, open), and a kernel that writes the borrowed
+// table's gates itself (G1325's class).
 
 /// IRQ 0 deliveries through `tick_entry` since `hook_keys`.
 static TICK_N: AtomicU64 = AtomicU64::new(0);
@@ -619,7 +624,7 @@ fn unhook_polls(old: u64) {
 const KEY_AFTER_ENTRY_MS: i64 = 95;
 
 /// The PM timer's raw counts `a` to `b` in us, negative when `b` came first
-/// (half the 4.7 s wrap or more reads as before).
+/// (half the 4.69 s wrap or more reads as before).
 fn pm_span(a: u64, b: u64) -> i64 {
     let raw = (b as u32).wrapping_sub(a as u32) & 0xff_ffff;
     let raw = if raw >= 0x80_0000 { raw as i64 - 0x100_0000 } else { raw as i64 };
@@ -669,7 +674,7 @@ fn entry_offset(d: i64) -> String {
 
 /// Put every delivery recorded since `seen` on `c` (the 24-bit count read
 /// back from `c`'s own last reading; `drive` calls this every pass, far more
-/// often than the 4.7 s the count takes to wrap).
+/// often than the 4.59 s a Clock may go unread).
 fn arrivals_on(c: &mut Clock, seen: &mut usize) {
     let n = ARR_N.load(Ordering::Acquire).min(ARRIVALS);
     while *seen < n {
@@ -1533,14 +1538,38 @@ fn key_wakes_of(out: &str) -> Vec<(usize, Option<(Option<i64>, i64)>)> {
 }
 
 /// A wake from F12's interrupt as judged (#252): the smaller of this file's
-/// IRQ 0 count and the PM timer, or the PM timer alone with no count.
+/// IRQ 0 count and the PM timer, or the PM timer alone with no count; and the
+/// PM timer alone when the count reads at most 1 ms and the PM span is over
+/// `WAKE_MAX_MS` (G3082's closer, 2026-11-30, #263): a wait with interrupts
+/// off delivers no IRQ 0 to count (one, latched by the PIC, once they are back
+/// on), so the smaller of the two read a 90 ms spin as 0-1 ms. Beside a
+/// burn of twice the host's threads no honest round read a count of at most
+/// 1 ms with a PM span over 50 ms: 0 of 279 judged rounds, the PM timer's
+/// longest 116 ms at a count of 40 (lab-linux01, CONTRACT §B.2-26, Amended
+/// 2026-11-30).
 fn judged_key_wake(count: Option<i64>, pm: i64) -> i64 {
-    count.map_or(pm, |c| c.min(pm))
+    match count {
+        Some(c) if no_ticks(c, pm) => pm,
+        Some(c) => c.min(pm),
+        None => pm,
+    }
+}
+
+/// Whether a wake from F12's interrupt counted at most 1 ms of IRQ 0
+/// deliveries (two ticks at the most) while the PM timer read more than
+/// `WAKE_MAX_MS`: time with no IRQ 0 delivered, which the PM timer alone saw.
+fn no_ticks(count: i64, pm: i64) -> bool {
+    count / 1000 <= 1 && pm > WAKE_MAX_MS as i64 * 1000
 }
 
 /// The two halves of a wake from F12's interrupt as the row's line says them.
 fn key_wake_text(count: Option<i64>, pm: i64) -> String {
     match count {
+        Some(c) if no_ticks(c, pm) => format!(
+            "{} ms by the IRQ 0 deliveries the test counted, {} ms by the PM timer, which alone is judged when IRQ 0 was not delivered: interrupts off, or IRQ 0 held back",
+            c / 1000,
+            pm / 1000
+        ),
         Some(c) => format!("{} ms by the IRQ 0 deliveries the test counted, {} ms by the PM timer", c / 1000, pm / 1000),
         None => format!("{} ms by the PM timer; IRQ 0's gate was not present to count", pm / 1000),
     }
@@ -1609,9 +1638,13 @@ fn pm_text(pm: Option<i64>) -> String {
 /// inconclusive and never judged: G2442, ruled 2026-11-08 05:44), a judged
 /// round whose `poll(3000)` returned more than `WAKE_MAX_MS` after F12's
 /// press was stamped, or a press stamped after `poll` had returned, which
-/// evtest's spin makes of a press stamped when it is read; and, every wake
-/// within the bound, no passing round whose F12 interrupt came in at most
-/// `KEY_AFTER_ENTRY_MS` after its poll(3000) was entered (not judgeable).
+/// evtest's spin makes of a press stamped when it is read; a judged round
+/// whose F12 interrupt had not reached the CPU when `poll(3000)` ended, or
+/// whose wake from that interrupt (`judged_key_wake`) is over `WAKE_MAX_MS`;
+/// every wake within the bound, no passing round whose F12 interrupt came in
+/// at most `KEY_AFTER_ENTRY_MS` after its poll(3000) was entered (not
+/// judgeable); and a passing round whose poll(3000) entry or end was not
+/// stamped (`stamped_rounds`), which is never judged on the press alone.
 fn late_wake(out: &str) -> Option<String> {
     if !rounds_of(out).iter().any(|r| r.1 == "ok") {
         return Some(String::from("no F12 round was judged, and poll ok needs at least one"));

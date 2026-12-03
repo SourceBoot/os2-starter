@@ -184,7 +184,7 @@ fn pm() -> u32 {
 }
 
 /// Milliseconds since `new`, from the 24-bit PM timer (it wraps every
-/// 4.7 s; `ms` must be called more often than that).
+/// 4.69 s; `ms` must be called more often than every 4.59 s).
 struct Clock {
     last: u32,
     acc: u64,
@@ -758,7 +758,7 @@ fn drive(s: &mut Session, w: &Words, seen: &mut Seen) -> Result<(), String> {
     let mut ac = Clock::new();
     type_line("exit");
     let mut respawned = s.wait(STEP_MS, "a new shell's prompt after `exit`", |s| {
-        // Every clock is read on every pass: the PM timer wraps every 4.7 s.
+        // Every clock is read on every pass: a Clock must be read within 4.59 s.
         fc.ms();
         let a = ac.ms();
         let orphan_there = g.map(|g| watch(seen, g).is_some());
